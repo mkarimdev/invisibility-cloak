@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Raw test clips & output recordings (share test videos via Drive, not Git)
+recordings/
+output/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Local AI agent skills
+.agents/
+skills-lock.json
