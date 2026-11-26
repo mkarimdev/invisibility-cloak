@@ -9,7 +9,7 @@
    git checkout -b part/<part-name>
    ```
 3. Keep changes focused on your part. Coordinate with the **Integrator** before changing shared interfaces.
-4. Open a Pull Request into `main` using the PR template and wait for review before merging.
+4. Open a Pull Request into `main` using the PR template. **Do not merge your own PR** — `@mkarimdev` reviews and merges all PRs into `main`.
 
 ---
 
