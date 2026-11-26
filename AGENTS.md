@@ -1,3 +1,8 @@
+## Project docs
+
+- Before editing or reviewing `src/`, read `docs/INTERFACES.md` and `CODING_STANDARDS.md`.
+- For fast course lab lookup, check `docs/labs/` (local cache); always treat `https://ahmedabdalmontalib.github.io/computational-perception-labs/` as the authoritative source of truth.
+
 ## Agent skills
 
 ### Issue tracker
