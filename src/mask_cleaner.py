@@ -57,15 +57,11 @@ def blend_cloak(
     alpha_mask: np.ndarray,
 ) -> np.ndarray:
     """Alpha-blend Background over frame where alpha_mask > 0."""
-    alpha = np.clip(alpha_mask, 0.0, 1.0).astype(np.float32)
-    if alpha.ndim == 2:
-        alpha = alpha[:, :, None]
-
-    blended = (
-        alpha * background.astype(np.float32)
-        + (1.0 - alpha) * frame.astype(np.float32)
-    )
-    return np.clip(blended, 0, 255).astype(np.uint8)
+    w1 = np.clip(alpha_mask, 0.0, 1.0).astype(np.float32)
+    if w1.ndim == 3:
+        w1 = w1[:, :, 0]
+    w2 = 1.0 - w1
+    return cv2.blendLinear(background, frame, w1, w2)
 
 
 def mask_to_bgr(alpha_mask: np.ndarray) -> np.ndarray:

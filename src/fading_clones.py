@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 
@@ -28,14 +29,28 @@ def render_clones(
     # Sort oldest -> newest so newer Clones draw on top of older Clones.
     surviving.sort(key=lambda entry: float(entry["created_at"]))
 
-    out_float = canvas.astype(np.float32)
+    rendered = canvas.copy()
     for entry in surviving:
         age = max(0.0, float(now) - float(entry["created_at"]))
         decay = float(np.clip(1.0 - (age / fade_seconds), 0.0, 1.0))
-        alpha = np.clip(entry["alpha"].astype(np.float32) * decay, 0.0, 1.0)
-        alpha_3 = alpha[:, :, None]
-        clone_img = entry["image"].astype(np.float32)
-        out_float = alpha_3 * clone_img + (1.0 - alpha_3) * out_float
+        if decay <= 0.0:
+            continue
 
-    rendered = np.clip(out_float, 0, 255).astype(np.uint8)
+        raw_alpha = entry["alpha"]
+        ys, xs = np.nonzero(raw_alpha > 0.004)
+        if ys.size == 0:
+            continue
+
+        # Blend only the clone's non-zero bounding box in OpenCV C++ to keep 640x480 fast.
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        w1 = np.clip(raw_alpha[y0:y1, x0:x1].astype(np.float32) * decay, 0.0, 1.0)
+        w2 = 1.0 - w1
+        rendered[y0:y1, x0:x1] = cv2.blendLinear(
+            entry["image"][y0:y1, x0:x1],
+            rendered[y0:y1, x0:x1],
+            w1,
+            w2,
+        )
+
     return rendered, surviving
