@@ -11,6 +11,12 @@ import numpy as np
 from src.any_colour import sample_cloak_colour
 from src.background import average_background
 from src.cloak_finder import find_cloak_mask
+from src.mask_cleaner import (
+    blend_cloak,
+    clean_mask,
+    create_mask_history,
+    mask_to_bgr,
+)
 from src.screen_modes import (
     create_initial_state,
     draw_hud,
@@ -51,10 +57,21 @@ def process_frame(
 
     output = frame.copy()
     background = state.get("background")
-    if state.get("cloak_mode", True) and background is not None:
+    if state.get("cloak_mode", True):
         raw_mask = find_cloak_mask(frame, state.get("hsv_ranges"))
-        cloak_pixels = raw_mask > 0
-        output[cloak_pixels] = background[cloak_pixels]
+        if state.get("smallest", False):
+            if background is not None:
+                cloak_pixels = raw_mask > 0
+                output[cloak_pixels] = background[cloak_pixels]
+        else:
+            history = state.setdefault("mask_history", create_mask_history())
+            alpha_mask = clean_mask(raw_mask, history=history)
+            if state.get("debug_mask", False):
+                output = mask_to_bgr(alpha_mask)
+            elif background is not None:
+                output = blend_cloak(frame, background, alpha_mask)
+    elif state.get("debug_mask", False) and not state.get("smallest", False):
+        output = np.zeros_like(frame)
 
     return draw_hud(output, state)
 
