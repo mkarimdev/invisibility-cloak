@@ -54,6 +54,8 @@ def process_frame(
 
     if state.pop("sample_colour_requested", False):
         state["hsv_ranges"] = sample_cloak_colour(frame)
+        if "mask_history" in state:
+            state["mask_history"].clear()
 
     output = frame.copy()
     background = state.get("background")

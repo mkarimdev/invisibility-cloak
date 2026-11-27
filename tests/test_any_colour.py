@@ -116,7 +116,9 @@ class TestLiveTKeyAndReticleSeam(unittest.TestCase):
         test_frame = bg.copy()
         test_frame[50:90, 110:150] = _make_hsv_bgr_frame(40, 40, (178, 220, 220))
 
-        out = process_frame(test_frame, state, now=2.0)
+        # Run through the 3-frame temporal smoothing window at the new cloak position
+        for step in range(3):
+            out = process_frame(test_frame, state, now=2.0 + step * 0.03)
         np.testing.assert_array_equal(out[70, 130], bg[70, 130])
 
     def test_t_key_with_frame_updates_immediately(self) -> None:

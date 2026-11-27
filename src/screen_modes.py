@@ -68,6 +68,8 @@ def handle_key(
         if frame is not None:
             state["hsv_ranges"] = sample_cloak_colour(frame)
             state["sample_colour_requested"] = False
+            if "mask_history" in state:
+                state["mask_history"].clear()
         else:
             state["sample_colour_requested"] = True
     elif char == "m":
