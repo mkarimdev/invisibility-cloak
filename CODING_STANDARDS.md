@@ -1,6 +1,6 @@
 # Coding Standards
 
-Judgement-call standards for reviewing PRs in `prdxlab/invisibility-cloak`.
+Judgement-call standards for reviewing PRs in `mkarimdev/invisibility-cloak`.
 *(Mechanical rules — `# Owner:` headers, syntax, pure-CV boundaries, no raw videos — are enforced automatically by `python scripts/check_repo.py` in CI.)*
 
 ## 1. Interface & Domain Fidelity
