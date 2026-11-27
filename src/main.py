@@ -8,6 +8,7 @@ import time
 import cv2
 import numpy as np
 
+from src.any_colour import sample_cloak_colour
 from src.background import average_background
 from src.cloak_finder import find_cloak_mask
 from src.screen_modes import (
@@ -44,6 +45,9 @@ def process_frame(
     """Process one BGR frame using the current pipeline state and return HUD output."""
     current_time = time.perf_counter() if now is None else now
     _advance_background_capture(frame, state, current_time)
+
+    if state.pop("sample_colour_requested", False):
+        state["hsv_ranges"] = sample_cloak_colour(frame)
 
     output = frame.copy()
     background = state.get("background")
@@ -102,7 +106,7 @@ def run_live(smallest: bool = False, video_path: str | None = None) -> int:
             cv2.imshow("Invisibility Cloak", output)
 
             key = cv2.waitKey(1)
-            handle_key(key, state, now=now)
+            handle_key(key, state, now=now, frame=frame)
     finally:
         cap.release()
         cv2.destroyAllWindows()
