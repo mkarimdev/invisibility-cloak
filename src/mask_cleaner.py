@@ -18,7 +18,9 @@ def create_mask_history(maxlen: int = DEFAULT_MASK_HISTORY_LEN) -> deque[np.ndar
 def clean_mask(
     raw_mask: np.ndarray,
     history: deque[np.ndarray] | None = None,
+    # 5x5 ellipse clears 1-2 px sensor/HSV specks without eroding thin cloth folds.
     kernel_size: int = 5,
+    # 15x15 Gaussian blur (~7 px feather) softens cutout halos along Cloak edges.
     blur_ksize: int = 15,
 ) -> np.ndarray:
     """Clean a binary Cloak mask (Karim) into a soft float32 alpha_mask in 0.0..1.0.

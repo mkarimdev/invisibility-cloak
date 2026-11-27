@@ -21,6 +21,7 @@ def sample_cloak_colour(
 ) -> list[HsvRange]:
     """Sample the Cloak hue at ``center`` and return 1 or 2 HSV ``(low, high)`` ranges.
 
+    Owner: Karim
     Splits into two ranges across OpenCV's ``0`` / ``179`` hue boundary when
     sampling red hues so red Cloaks vanish without clipping.
     """

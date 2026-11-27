@@ -12,7 +12,12 @@ import numpy as np
 from src.main import process_frame, sync_recorder
 from src.screen_modes import create_initial_state, draw_hud, format_hud_text, handle_key
 from src.trick_recorder import TrickRecorder, add_edited_watermark
-from tests.evaluate import compute_cloak_metrics, evaluate_clip, main as evaluate_main
+from tests.evaluate import (
+    compute_cloak_metrics,
+    evaluate_clip,
+    evaluate_clips_dir,
+    main as evaluate_main,
+)
 
 
 def _make_bgr_frame(
@@ -197,6 +202,33 @@ class TestEvaluationMetricsAndHarness(unittest.TestCase):
 
             exit_code = evaluate_main(["--manifest", str(manifest_path)])
             self.assertEqual(exit_code, 0)
+
+    def test_evaluate_clips_dir_aligns_sparse_ground_truth_by_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clip_dir = Path(tmpdir) / "clip_01"
+            clip_dir.mkdir()
+
+            bg = _make_bgr_frame(64, 64, color=(40, 180, 40))
+            cloak_frame = bg.copy()
+            cloak_frame[16:48, 16:48] = (200, 30, 30)  # strong blue cloak in BGR
+
+            gt_mask = np.zeros((64, 64), dtype=np.uint8)
+            gt_mask[16:48, 16:48] = 255
+
+            cv2.imwrite(str(clip_dir / "background.png"), bg)
+            cv2.imwrite(str(clip_dir / "frame_000.png"), bg)
+            cv2.imwrite(str(clip_dir / "frame_001.png"), cloak_frame)
+            cv2.imwrite(str(clip_dir / "frame_002.png"), cloak_frame)
+            cv2.imwrite(str(clip_dir / "gt_002.png"), gt_mask)
+
+            results = evaluate_clips_dir(Path(tmpdir))
+            self.assertEqual(len(results), 1)
+            result = results[0]
+            self.assertEqual(result["name"], "clip_01")
+            self.assertEqual(result["num_frames"], 3)
+            self.assertEqual(result["num_evaluated_frames"], 1)
+            self.assertGreater(result["cloak_vanished_rate"], 0.70)
+            self.assertLess(result["false_replacement_rate"], 0.05)
 
 
 if __name__ == "__main__":

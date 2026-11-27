@@ -53,7 +53,10 @@ def add_edited_watermark(frame: np.ndarray) -> np.ndarray:
 
 
 class TrickRecorder:
-    """Toggleable local video recorder that burns an 'Edited video' disclosure."""
+    """Toggleable local video recorder that burns an 'Edited video' disclosure.
+
+    Owner: Karim
+    """
 
     def __init__(self) -> None:
         self._writer: cv2.VideoWriter | None = None

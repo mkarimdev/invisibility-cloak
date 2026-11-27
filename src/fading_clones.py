@@ -12,7 +12,10 @@ def render_clones(
     now: float,
     fade_seconds: float = 6.0,
 ) -> tuple[np.ndarray, list[dict]]:
-    """Draw surviving Clones oldest-to-newest with linear alpha decay and prune expired."""
+    """Draw surviving Clones oldest-to-newest with linear alpha decay and prune expired.
+
+    Owner: Karim
+    """
     if fade_seconds <= 0.0 or not clones:
         return canvas.copy(), []
 
