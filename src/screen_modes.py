@@ -7,6 +7,7 @@ import time
 import cv2
 import numpy as np
 
+from src.any_colour import sample_cloak_colour
 from src.cloak_finder import DEFAULT_BLUE_HSV_RANGES
 
 
@@ -30,6 +31,7 @@ def create_initial_state(
         "bg_countdown_seconds": countdown_seconds,
         "bg_buffer": [],
         "bg_sample_frames": bg_sample_frames,
+        "sample_colour_requested": False,
         "quit": False,
     }
 
@@ -44,7 +46,12 @@ def trigger_background_capture(state: dict, now: float | None = None) -> dict:
     return state
 
 
-def handle_key(key: int, state: dict, now: float | None = None) -> dict:
+def handle_key(
+    key: int,
+    state: dict,
+    now: float | None = None,
+    frame: np.ndarray | None = None,
+) -> dict:
     """Update state in response to a cv2.waitKey code."""
     code = key & 0xFF
     if code == 255:
@@ -55,6 +62,12 @@ def handle_key(key: int, state: dict, now: float | None = None) -> dict:
         state["quit"] = True
     elif char == "b":
         trigger_background_capture(state, now=now)
+    elif char == "t":
+        if frame is not None:
+            state["hsv_ranges"] = sample_cloak_colour(frame)
+            state["sample_colour_requested"] = False
+        else:
+            state["sample_colour_requested"] = True
     elif char == "m":
         state["cloak_mode"] = not state.get("cloak_mode", True)
 
@@ -93,12 +106,15 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         cv2.LINE_AA,
     )
 
+    # Subtle center sampling reticle for t-key Cloak colour calibration
+    cv2.circle(output, (w // 2, h // 2), 10, (255, 220, 120), 1, cv2.LINE_AA)
+
     # Bottom keybind hint bar
     if h >= 60:
         cv2.rectangle(output, (0, h - 24), (w, h), (25, 25, 25), -1)
         cv2.putText(
             output,
-            "b: Capture Background (2s) | m: Toggle Cloak Mode | q: Quit",
+            "b: Capture Background (2s) | t: Sample Cloak | m: Toggle Cloak Mode | q: Quit",
             (8, h - 7),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,
