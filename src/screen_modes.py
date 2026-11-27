@@ -24,6 +24,10 @@ def create_initial_state(
         "hsv_ranges": list(DEFAULT_BLUE_HSV_RANGES),
         "fps": 0.0,
         "clones": [],
+        "clone_interval": 2.0,
+        "fade_seconds": 6.0,
+        "manual_clone_requested": False,
+        "segmenter": None,
         "recording": False,
         "debug_mask": False,
         "bg_countdown_until": None,
@@ -55,22 +59,25 @@ def handle_key(key: int, state: dict, now: float | None = None) -> dict:
         state["quit"] = True
     elif char == "b":
         trigger_background_capture(state, now=now)
-    elif char == "m":
+    elif char in ("k", "m"):
         state["cloak_mode"] = not state.get("cloak_mode", True)
+    elif char == "c":
+        state["clone_mode"] = not state.get("clone_mode", False)
+    elif char == "n":
+        state["manual_clone_requested"] = True
 
     return state
 
 
-def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
-    """Draw the top mode/FPS status bar and bottom keybind hint bar."""
-    output = frame.copy()
-    h, w = output.shape[:2]
-
-    # Top status bar
-    cv2.rectangle(output, (0, 0), (w, 32), (25, 25, 25), -1)
-    mode_label = "Cloak: ON" if state.get("cloak_mode", True) else "Cloak: OFF"
+def format_hud_text(state: dict) -> str:
+    """Format the top HUD status string with Cloak Mode, Clone Mode, Clone count, BG, and FPS."""
+    cloak_label = "Cloak: ON" if state.get("cloak_mode", True) else "Cloak: OFF"
     if state.get("smallest"):
-        mode_label += " [Smallest]"
+        cloak_label += " [Smallest]"
+
+    clone_count = len(state.get("clones", []))
+    clone_state = "ON" if state.get("clone_mode", False) else "OFF"
+    clone_label = f"Clone: {clone_state} ({clone_count})"
 
     fps_text = f"FPS: {state.get('fps', 0.0):.1f}"
     bg_until = state.get("bg_countdown_until")
@@ -81,7 +88,17 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
     else:
         bg_status = "BG: None"
 
-    hud_text = f"{mode_label} | {bg_status} | {fps_text}"
+    return f"{cloak_label} | {clone_label} | {bg_status} | {fps_text}"
+
+
+def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
+    """Draw the top mode/FPS status bar and bottom keybind hint bar."""
+    output = frame.copy()
+    h, w = output.shape[:2]
+
+    # Top status bar
+    cv2.rectangle(output, (0, 0), (w, 32), (25, 25, 25), -1)
+    hud_text = format_hud_text(state)
     cv2.putText(
         output,
         hud_text,
@@ -98,7 +115,7 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         cv2.rectangle(output, (0, h - 24), (w, h), (25, 25, 25), -1)
         cv2.putText(
             output,
-            "b: Capture Background (2s) | m: Toggle Cloak Mode | q: Quit",
+            "b: BG (2s) | k/m: Cloak | c: Clone | n: Capture Clone | q: Quit",
             (8, h - 7),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,

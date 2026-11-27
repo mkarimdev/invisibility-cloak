@@ -10,6 +10,8 @@ import numpy as np
 
 from src.background import average_background
 from src.cloak_finder import find_cloak_mask
+from src.clone_maker import capture_clone, maybe_capture_clone
+from src.fading_clones import render_clones
 from src.screen_modes import (
     create_initial_state,
     draw_hud,
@@ -51,6 +53,37 @@ def process_frame(
         raw_mask = find_cloak_mask(frame, state.get("hsv_ranges"))
         cloak_pixels = raw_mask > 0
         output[cloak_pixels] = background[cloak_pixels]
+
+    if state.get("clone_mode", False):
+        clones = state.get("clones", [])
+        segmenter = state.get("segmenter")
+        if state.pop("manual_clone_requested", False):
+            clones = [
+                *clones,
+                capture_clone(
+                    frame,
+                    timestamp=current_time,
+                    background=background,
+                    segmenter=segmenter,
+                ),
+            ]
+        else:
+            clones = maybe_capture_clone(
+                clones,
+                frame,
+                now=current_time,
+                interval_sec=float(state.get("clone_interval", 2.0)),
+                background=background,
+                segmenter=segmenter,
+            )
+        output, state["clones"] = render_clones(
+            output,
+            clones,
+            now=current_time,
+            fade_seconds=float(state.get("fade_seconds", 6.0)),
+        )
+    else:
+        state["manual_clone_requested"] = False
 
     return draw_hud(output, state)
 
