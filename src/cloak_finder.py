@@ -18,6 +18,7 @@ def find_cloak_mask(
 ) -> np.ndarray:
     """Detect Cloak pixels matching any (low, high) HSV range.
 
+    Owner: Karim
     Returns a binary uint8 mask (0 or 255) of shape (H, W).
     """
     ranges = DEFAULT_BLUE_HSV_RANGES if hsv_ranges is None else hsv_ranges

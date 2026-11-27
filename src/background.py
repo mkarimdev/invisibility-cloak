@@ -8,7 +8,10 @@ import numpy as np
 
 
 def capture_background(frame: np.ndarray) -> np.ndarray:
-    """Capture a clean uint8 BGR Background copy from a single empty-room frame."""
+    """Capture a clean uint8 BGR Background copy from a single empty-room frame.
+
+    Owner: Karim
+    """
     return frame.astype(np.uint8, copy=True)
 
 

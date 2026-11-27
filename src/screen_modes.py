@@ -52,6 +52,15 @@ def trigger_background_capture(state: dict, now: float | None = None) -> dict:
     return state
 
 
+def apply_sampled_colour(state: dict, frame: np.ndarray) -> dict:
+    """Sample Cloak colour from frame, update hsv_ranges, and reset mask_history."""
+    state["hsv_ranges"] = sample_cloak_colour(frame)
+    state["sample_colour_requested"] = False
+    if "mask_history" in state:
+        state["mask_history"].clear()
+    return state
+
+
 def handle_key(
     key: int,
     state: dict,
@@ -70,10 +79,7 @@ def handle_key(
         trigger_background_capture(state, now=now)
     elif char == "t":
         if frame is not None:
-            state["hsv_ranges"] = sample_cloak_colour(frame)
-            state["sample_colour_requested"] = False
-            if "mask_history" in state:
-                state["mask_history"].clear()
+            apply_sampled_colour(state, frame)
         else:
             state["sample_colour_requested"] = True
     elif char == "d":
@@ -118,7 +124,10 @@ def format_hud_text(state: dict) -> str:
 
 
 def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
-    """Draw the top mode/FPS status bar and bottom keybind hint bar."""
+    """Draw the top mode/FPS status bar and bottom keybind hint bar.
+
+    Owner: Karim
+    """
     output = frame.copy()
     h, w = output.shape[:2]
 

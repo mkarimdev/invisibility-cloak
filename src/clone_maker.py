@@ -26,6 +26,7 @@ def _resolve_segmenter(segmenter: Segmenter | None) -> Segmenter | None:
 def _background_diff_alpha(
     frame: np.ndarray,
     background: np.ndarray | None,
+    # 25/255 luma threshold rejects webcam sensor noise and minor exposure drift.
     diff_threshold: int = 25,
 ) -> np.ndarray:
     """Compute a soft foreground silhouette alpha mask via cv2.absdiff fallback."""
@@ -36,6 +37,7 @@ def _background_diff_alpha(
     diff = cv2.absdiff(frame, background)
     gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
     _, binary = cv2.threshold(gray, diff_threshold, 255, cv2.THRESH_BINARY)
+    # 5x5 blur softens jagged binary threshold edges around the Clone silhouette.
     soft = cv2.GaussianBlur(binary.astype(np.float32) / 255.0, (5, 5), 0)
     return np.clip(soft, 0.0, 1.0).astype(np.float32)
 
@@ -46,7 +48,10 @@ def capture_clone(
     background: np.ndarray | None = None,
     segmenter: Segmenter | None = None,
 ) -> dict:
-    """Capture a single CloneEntry snapshot, running segmentation on this frame only."""
+    """Capture a single CloneEntry snapshot, running segmentation on this frame only.
+
+    Owner: Karim
+    """
     active_segmenter = _resolve_segmenter(segmenter)
     if active_segmenter is not None:
         raw_alpha = np.asarray(active_segmenter(frame), dtype=np.float32)

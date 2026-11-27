@@ -8,7 +8,6 @@ import time
 import cv2
 import numpy as np
 
-from src.any_colour import sample_cloak_colour
 from src.background import average_background
 from src.cloak_finder import find_cloak_mask
 from src.clone_maker import capture_clone, maybe_capture_clone
@@ -20,6 +19,7 @@ from src.mask_cleaner import (
     mask_to_bgr,
 )
 from src.screen_modes import (
+    apply_sampled_colour,
     create_initial_state,
     draw_hud,
     handle_key,
@@ -46,69 +46,95 @@ def _advance_background_capture(
         state["bg_countdown_until"] = None
 
 
+def _apply_cloak_effect(
+    frame: np.ndarray,
+    state: dict,
+    background: np.ndarray | None,
+) -> np.ndarray:
+    """Apply Cloak Mode replacement (or debug mask view) and return the updated frame."""
+    if not state.get("cloak_mode", True):
+        if state.get("debug_mask", False) and not state.get("smallest", False):
+            return np.zeros_like(frame)
+        return frame.copy()
+
+    raw_mask = find_cloak_mask(frame, state.get("hsv_ranges"))
+    if state.get("smallest", False):
+        output = frame.copy()
+        if background is not None:
+            cloak_pixels = raw_mask > 0
+            output[cloak_pixels] = background[cloak_pixels]
+        return output
+
+    history = state.setdefault("mask_history", create_mask_history())
+    alpha_mask = clean_mask(raw_mask, history=history)
+    if state.get("debug_mask", False):
+        return mask_to_bgr(alpha_mask)
+    if background is not None:
+        return blend_cloak(frame, background, alpha_mask)
+    return frame.copy()
+
+
+def _apply_clone_effect(
+    frame: np.ndarray,
+    output: np.ndarray,
+    state: dict,
+    background: np.ndarray | None,
+    current_time: float,
+) -> np.ndarray:
+    """Capture and render fading Clones when Clone Mode is enabled."""
+    if not state.get("clone_mode", False):
+        state["manual_clone_requested"] = False
+        return output
+
+    clones = state.get("clones", [])
+    segmenter = state.get("segmenter")
+    if state.pop("manual_clone_requested", False):
+        clones = [
+            *clones,
+            capture_clone(
+                frame,
+                timestamp=current_time,
+                background=background,
+                segmenter=segmenter,
+            ),
+        ]
+    else:
+        clones = maybe_capture_clone(
+            clones,
+            frame,
+            now=current_time,
+            interval_sec=float(state.get("clone_interval", 2.0)),
+            background=background,
+            segmenter=segmenter,
+        )
+
+    rendered, state["clones"] = render_clones(
+        output,
+        clones,
+        now=current_time,
+        fade_seconds=float(state.get("fade_seconds", 6.0)),
+    )
+    return rendered
+
+
 def process_frame(
     frame: np.ndarray,
     state: dict,
     now: float | None = None,
 ) -> np.ndarray:
-    """Process one BGR frame using the current pipeline state and return HUD output."""
+    """Process one BGR frame using the current pipeline state and return HUD output.
+
+    Owner: Karim
+    """
     current_time = time.perf_counter() if now is None else now
     _advance_background_capture(frame, state, current_time)
 
     if state.pop("sample_colour_requested", False):
-        state["hsv_ranges"] = sample_cloak_colour(frame)
-        if "mask_history" in state:
-            state["mask_history"].clear()
+        apply_sampled_colour(state, frame)
 
-    output = frame.copy()
     background = state.get("background")
-    if state.get("cloak_mode", True):
-        raw_mask = find_cloak_mask(frame, state.get("hsv_ranges"))
-        if state.get("smallest", False):
-            if background is not None:
-                cloak_pixels = raw_mask > 0
-                output[cloak_pixels] = background[cloak_pixels]
-        else:
-            history = state.setdefault("mask_history", create_mask_history())
-            alpha_mask = clean_mask(raw_mask, history=history)
-            if state.get("debug_mask", False):
-                output = mask_to_bgr(alpha_mask)
-            elif background is not None:
-                output = blend_cloak(frame, background, alpha_mask)
-    elif state.get("debug_mask", False) and not state.get("smallest", False):
-        output = np.zeros_like(frame)
-
-    if state.get("clone_mode", False):
-        clones = state.get("clones", [])
-        segmenter = state.get("segmenter")
-        if state.pop("manual_clone_requested", False):
-            clones = [
-                *clones,
-                capture_clone(
-                    frame,
-                    timestamp=current_time,
-                    background=background,
-                    segmenter=segmenter,
-                ),
-            ]
-        else:
-            clones = maybe_capture_clone(
-                clones,
-                frame,
-                now=current_time,
-                interval_sec=float(state.get("clone_interval", 2.0)),
-                background=background,
-                segmenter=segmenter,
-            )
-        output, state["clones"] = render_clones(
-            output,
-            clones,
-            now=current_time,
-            fade_seconds=float(state.get("fade_seconds", 6.0)),
-        )
-    else:
-        state["manual_clone_requested"] = False
-
+    output = _apply_cloak_effect(frame, state, background)
+    output = _apply_clone_effect(frame, output, state, background, current_time)
     return draw_hud(output, state)
 
 

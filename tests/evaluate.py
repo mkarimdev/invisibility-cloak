@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import time
 from typing import Sequence
 import cv2
@@ -183,6 +184,40 @@ def evaluate_manifest(manifest_path: Path, smallest: bool = False) -> list[dict[
     return results
 
 
+def _parse_frame_index(path: Path) -> int | None:
+    """Extract trailing integer frame index from a filename stem (e.g. gt_010 -> 10)."""
+    match = re.search(r"(\d+)$", path.stem)
+    return int(match.group(1)) if match is not None else None
+
+
+def _stem_suffix(path: Path, prefix: str) -> str:
+    """Return stem with leading prefix stripped, for fallback stem matching."""
+    return path.stem[len(prefix):] if path.stem.startswith(prefix) else path.stem
+
+
+def _align_gt_masks(
+    loaded_frame_paths: list[Path],
+    gt_files: list[Path],
+) -> list[np.ndarray | None]:
+    """Match ground-truth masks to loaded frames by parsed frame index or stem suffix."""
+    gt_by_index: dict[int, Path] = {}
+    gt_by_suffix: dict[str, Path] = {}
+    for gt_path in gt_files:
+        idx = _parse_frame_index(gt_path)
+        if idx is not None:
+            gt_by_index[idx] = gt_path
+        gt_by_suffix[_stem_suffix(gt_path, "gt_")] = gt_path
+
+    aligned: list[np.ndarray | None] = []
+    for frame_path in loaded_frame_paths:
+        idx = _parse_frame_index(frame_path)
+        matched = gt_by_index.get(idx) if idx is not None else None
+        if matched is None:
+            matched = gt_by_suffix.get(_stem_suffix(frame_path, "frame_"))
+        aligned.append(_load_mask(matched) if matched is not None else None)
+    return aligned
+
+
 def evaluate_clips_dir(clips_dir: Path, smallest: bool = False) -> list[dict[str, float | int | str]]:
     """Evaluate a directory of clip folders containing frames/video, background, and gt masks."""
     results: list[dict[str, float | int | str]] = []
@@ -192,17 +227,19 @@ def evaluate_clips_dir(clips_dir: Path, smallest: bool = False) -> list[dict[str
         if not frame_files or not gt_files:
             continue
 
-        frames = []
+        frames: list[np.ndarray] = []
+        loaded_paths: list[Path] = []
         for f_path in frame_files:
             img = cv2.imread(str(f_path))
             if img is not None:
                 frames.append(img)
+                loaded_paths.append(f_path)
+        if not frames:
+            continue
+
         bg_path = clip_dir / "background.png"
         background = cv2.imread(str(bg_path)) if bg_path.exists() else frames[0].copy()
-        gt_masks: list[np.ndarray | None] = [
-            _load_mask(gt_files[i]) if i < len(gt_files) else None
-            for i in range(len(frames))
-        ]
+        gt_masks = _align_gt_masks(loaded_paths, gt_files)
         clip_result = evaluate_clip(
             frames=frames,
             gt_masks=gt_masks,
