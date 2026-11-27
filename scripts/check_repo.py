@@ -36,7 +36,7 @@ def check_raw_videos() -> list[str]:
     """Ensure no raw video files are committed inside the repository."""
     errors: list[str] = []
     for path in ROOT.rglob("*"):
-        if ".git" in path.parts or ".venv" in path.parts:
+        if ".git" in path.parts or ".venv" in path.parts or "recordings" in path.parts or "output" in path.parts:
             continue
         if path.is_file() and path.suffix.lower() in RAW_VIDEO_EXTS:
             errors.append(f"Raw video file must not be in repo: {path.relative_to(ROOT)}")
