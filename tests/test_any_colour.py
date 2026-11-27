@@ -128,6 +128,17 @@ class TestLiveTKeyAndReticleSeam(unittest.TestCase):
         handle_key(ord("t"), state, now=1.0, frame=red_frame)
         self.assertEqual(len(state["hsv_ranges"]), 2)
 
+    def test_dark_brown_sampling_matches_brown_without_matching_brighter_skin(self) -> None:
+        brown_bgr = _make_hsv_bgr_frame(60, 60, (14, 85, 90))
+        skin_bgr = _make_hsv_bgr_frame(60, 60, (14, 115, 190))
+
+        ranges = sample_cloak_colour(brown_bgr)
+        brown_hit = float(np.mean(find_cloak_mask(brown_bgr, ranges) > 0))
+        skin_hit = float(np.mean(find_cloak_mask(skin_bgr, ranges) > 0))
+
+        self.assertGreaterEqual(brown_hit, 0.90)
+        self.assertLessEqual(skin_hit, 0.10)
+
 
 if __name__ == "__main__":
     unittest.main()
