@@ -11,6 +11,8 @@ import numpy as np
 from src.any_colour import sample_cloak_colour
 from src.background import average_background
 from src.cloak_finder import find_cloak_mask
+from src.clone_maker import capture_clone, maybe_capture_clone
+from src.fading_clones import render_clones
 from src.mask_cleaner import (
     blend_cloak,
     clean_mask,
@@ -74,6 +76,37 @@ def process_frame(
                 output = blend_cloak(frame, background, alpha_mask)
     elif state.get("debug_mask", False) and not state.get("smallest", False):
         output = np.zeros_like(frame)
+
+    if state.get("clone_mode", False):
+        clones = state.get("clones", [])
+        segmenter = state.get("segmenter")
+        if state.pop("manual_clone_requested", False):
+            clones = [
+                *clones,
+                capture_clone(
+                    frame,
+                    timestamp=current_time,
+                    background=background,
+                    segmenter=segmenter,
+                ),
+            ]
+        else:
+            clones = maybe_capture_clone(
+                clones,
+                frame,
+                now=current_time,
+                interval_sec=float(state.get("clone_interval", 2.0)),
+                background=background,
+                segmenter=segmenter,
+            )
+        output, state["clones"] = render_clones(
+            output,
+            clones,
+            now=current_time,
+            fade_seconds=float(state.get("fade_seconds", 6.0)),
+        )
+    else:
+        state["manual_clone_requested"] = False
 
     return draw_hud(output, state)
 
