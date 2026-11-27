@@ -25,6 +25,7 @@ from src.screen_modes import (
     handle_key,
     trigger_background_capture,
 )
+from src.trick_recorder import TrickRecorder
 
 
 def _advance_background_capture(
@@ -111,6 +112,26 @@ def process_frame(
     return draw_hud(output, state)
 
 
+def sync_recorder(
+    recorder: TrickRecorder,
+    output: np.ndarray,
+    state: dict,
+    fps: float = 30.0,
+    output_dir: str = "recordings",
+) -> None:
+    """Start, write to, or stop TrickRecorder based on state['recording']."""
+    wants_recording = bool(state.get("recording", False))
+    frame_size = (output.shape[1], output.shape[0])
+    if wants_recording and not recorder.is_recording:
+        recorder.toggle(frame_size=frame_size, fps=fps, output_dir=output_dir)
+    elif not wants_recording and recorder.is_recording:
+        recorder.toggle(frame_size=frame_size, fps=fps, output_dir=output_dir)
+        return
+
+    if recorder.is_recording:
+        recorder.write(output)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for live webcam or offline video playback."""
     parser = argparse.ArgumentParser(description="Invisibility Cloak live pipeline")
@@ -138,6 +159,7 @@ def run_live(smallest: bool = False, video_path: str | None = None) -> int:
 
     state = create_initial_state(smallest=smallest)
     trigger_background_capture(state, now=time.perf_counter())
+    recorder = TrickRecorder()
 
     prev_time = time.perf_counter()
     try:
@@ -155,11 +177,13 @@ def run_live(smallest: bool = False, video_path: str | None = None) -> int:
             prev_time = now
 
             output = process_frame(frame, state, now=now)
+            sync_recorder(recorder, output, state, fps=state["fps"])
             cv2.imshow("Invisibility Cloak", output)
 
             key = cv2.waitKey(1)
             handle_key(key, state, now=now, frame=frame)
     finally:
+        recorder.release()
         cap.release()
         cv2.destroyAllWindows()
 
