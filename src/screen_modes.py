@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from src.cloak_finder import DEFAULT_BLUE_HSV_RANGES
+from src.mask_cleaner import create_mask_history
 
 
 def create_initial_state(
@@ -26,6 +27,7 @@ def create_initial_state(
         "clones": [],
         "recording": False,
         "debug_mask": False,
+        "mask_history": create_mask_history(),
         "bg_countdown_until": None,
         "bg_countdown_seconds": countdown_seconds,
         "bg_buffer": [],
@@ -57,6 +59,8 @@ def handle_key(key: int, state: dict, now: float | None = None) -> dict:
         trigger_background_capture(state, now=now)
     elif char == "m":
         state["cloak_mode"] = not state.get("cloak_mode", True)
+    elif char == "d":
+        state["debug_mask"] = not state.get("debug_mask", False)
 
     return state
 
@@ -82,6 +86,8 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         bg_status = "BG: None"
 
     hud_text = f"{mode_label} | {bg_status} | {fps_text}"
+    if state.get("debug_mask", False):
+        hud_text += " | Debug: MASK"
     cv2.putText(
         output,
         hud_text,
@@ -98,7 +104,7 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         cv2.rectangle(output, (0, h - 24), (w, h), (25, 25, 25), -1)
         cv2.putText(
             output,
-            "b: Capture Background (2s) | m: Toggle Cloak Mode | q: Quit",
+            "b: Background (2s) | m: Cloak | d: Debug Mask | q: Quit",
             (8, h - 7),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,
