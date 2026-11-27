@@ -84,6 +84,8 @@ def handle_key(
         state["clone_mode"] = not state.get("clone_mode", False)
     elif char == "n":
         state["manual_clone_requested"] = True
+    elif char == "r":
+        state["recording"] = not state.get("recording", False)
 
     return state
 
@@ -108,6 +110,8 @@ def format_hud_text(state: dict) -> str:
         bg_status = "BG: None"
 
     hud_text = f"{cloak_label} | {clone_label} | {bg_status} | {fps_text}"
+    if state.get("recording", False):
+        hud_text += " | REC"
     if state.get("debug_mask", False):
         hud_text += " | Debug: MASK"
     return hud_text
@@ -131,6 +135,8 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         1,
         cv2.LINE_AA,
     )
+    if state.get("recording", False) and w >= 24:
+        cv2.circle(output, (w - 14, 16), 6, (0, 0, 255), -1, cv2.LINE_AA)
 
     # Subtle center sampling reticle for t-key Cloak colour calibration
     cv2.circle(output, (w // 2, h // 2), 10, (255, 220, 120), 1, cv2.LINE_AA)
@@ -140,7 +146,7 @@ def draw_hud(frame: np.ndarray, state: dict) -> np.ndarray:
         cv2.rectangle(output, (0, h - 24), (w, h), (25, 25, 25), -1)
         cv2.putText(
             output,
-            "b: BG (2s) | t: Sample | m: Cloak | c: Clone | n: Snap | d: Debug | q: Quit",
+            "b: BG (2s) | t: Sample | m: Cloak | c: Clone | n: Snap | r: Rec | d: Debug | q: Quit",
             (8, h - 7),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,
