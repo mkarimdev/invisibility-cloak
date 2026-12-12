@@ -1,56 +1,59 @@
 # Owner: Karim
-"""Offline 20-clip evaluation harness for Cloak Vanished Rate, False Replacement Rate, and FPS."""
+"""Part 9 — Test lead: hand-label ground truth and evaluate 20 test clips."""
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from pathlib import Path
-import re
+import sys
 import time
 from typing import Sequence
 import cv2
 import numpy as np
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.any_colour import check_cloak_colour, ranges_from_hsv
+from src.background import average_background
 from src.cloak_finder import DEFAULT_BLUE_HSV_RANGES, find_cloak_mask
+from src.main import FRAME_WIDTH, resize_to_width
 from src.mask_cleaner import blend_cloak, clean_mask, create_mask_history
 
-
-def _to_bool_mask(mask: np.ndarray) -> np.ndarray:
-    """Convert uint8 (0/255) or float32 (0..1) mask into a 2D boolean array."""
-    if mask.ndim == 3 and mask.shape[2] == 1:
-        mask = mask[:, :, 0]
-    if mask.ndim != 2:
-        raise ValueError(f"Expected 2D mask, got shape {mask.shape}")
-    if np.issubdtype(mask.dtype, np.floating):
-        return mask >= 0.5
-    return mask > 0
+EVAL_BG_FRAMES = 15
+VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".m4v"}
 
 
 def compute_cloak_metrics(pred_mask: np.ndarray, gt_mask: np.ndarray) -> dict[str, float]:
-    """Compute Cloak Vanished Rate and False Replacement Rate against a ground-truth mask."""
-    pred_bool = _to_bool_mask(pred_mask)
-    gt_bool = _to_bool_mask(gt_mask)
-    if pred_bool.shape != gt_bool.shape:
-        raise ValueError(
-            f"Mask shape mismatch: pred {pred_bool.shape} vs gt {gt_bool.shape}"
-        )
-
-    gt_total = int(np.count_nonzero(gt_bool))
-    non_cloak_total = int(np.count_nonzero(~gt_bool))
-
-    true_positives = int(np.count_nonzero(pred_bool & gt_bool))
-    false_positives = int(np.count_nonzero(pred_bool & ~gt_bool))
-
-    # When no true Cloak pixels exist in the frame, Cloak Vanished Rate defaults to 1.0.
-    cloak_vanished_rate = (true_positives / gt_total) if gt_total > 0 else 1.0
-    false_replacement_rate = (
-        (false_positives / non_cloak_total) if non_cloak_total > 0 else 0.0
-    )
+    """Compute Cloak Vanished Rate and False Replacement Rate against ground truth."""
+    pred = (pred_mask >= 0.5) if pred_mask.dtype.kind == "f" else (pred_mask > 0)
+    cloak = gt_mask > 0
+    cloak_px = int(np.count_nonzero(cloak))
+    other_px = int(np.count_nonzero(~cloak))
     return {
-        "cloak_vanished_rate": float(cloak_vanished_rate),
-        "false_replacement_rate": float(false_replacement_rate),
+        "cloak_vanished_rate": float(np.count_nonzero(pred & cloak) / cloak_px) if cloak_px else 1.0,
+        "false_replacement_rate": float(np.count_nonzero(pred & ~cloak) / other_px) if other_px else 0.0,
     }
+
+
+def polygon_to_mask(points: list[tuple[int, int]], shape: tuple[int, int]) -> np.ndarray:
+    """Rasterize polygon corners into a binary 0/255 mask."""
+    mask = np.zeros(shape[:2], dtype=np.uint8)
+    if len(points) >= 3:
+        cv2.fillPoly(mask, [np.array(points, dtype=np.int32)], 255)
+    return mask
+
+
+def save_ground_truth(video_path: Path, frame_index: int, mask: np.ndarray) -> tuple[Path, Path]:
+    """Save <stem>_mask.png and <stem>_gt.json alongside the video clip."""
+    mask_path = video_path.with_name(f"{video_path.stem}_mask.png")
+    json_path = video_path.with_name(f"{video_path.stem}_gt.json")
+    cv2.imwrite(str(mask_path), mask)
+    json_path.write_text(json.dumps({"frame": int(frame_index)}), encoding="utf-8")
+    return mask_path, json_path
 
 
 def evaluate_clip(
@@ -60,236 +63,233 @@ def evaluate_clip(
     hsv_ranges: list[tuple[tuple[int, int, int], tuple[int, int, int]]] | None = None,
     smallest: bool = False,
 ) -> dict[str, float | int]:
-    """Run the Cloak pipeline on a clip and report accuracy and perf_counter timing."""
-    if len(frames) == 0:
-        raise ValueError("frames must not be empty")
-    if len(frames) != len(gt_masks):
-        raise ValueError("frames and gt_masks must have the same length")
+    """Run the Cloak pipeline on frames and report accuracy and perf_counter FPS."""
+    if not frames or len(frames) != len(gt_masks):
+        raise ValueError("frames and gt_masks must be non-empty and the same length")
 
     ranges = list(DEFAULT_BLUE_HSV_RANGES) if hsv_ranges is None else hsv_ranges
     history = create_mask_history()
-    frame_times_ms: list[float] = []
-    vanished_rates: list[float] = []
-    false_rates: list[float] = []
+    times_ms: list[float] = []
+    vanished: list[float] = []
+    false_repl: list[float] = []
 
-    for frame, gt_mask in zip(frames, gt_masks):
-        start = time.perf_counter()
-        raw_mask = find_cloak_mask(frame, ranges)
+    for frame, gt in zip(frames, gt_masks):
+        t0 = time.perf_counter()
+        raw = find_cloak_mask(frame, ranges)
         if smallest:
-            pred_mask: np.ndarray = raw_mask
-            output = frame.copy()
-            cloak_pixels = raw_mask > 0
-            output[cloak_pixels] = background[cloak_pixels]
+            pred: np.ndarray = raw
+            out = frame.copy()
+            hit = raw > 0
+            out[hit] = background[hit]
         else:
-            alpha_mask = clean_mask(raw_mask, history=history)
-            pred_mask = alpha_mask
-            _ = blend_cloak(frame, background, alpha_mask)
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        frame_times_ms.append(elapsed_ms)
+            alpha = clean_mask(raw, history=history)
+            pred = alpha
+            _ = blend_cloak(frame, background, alpha)
+        times_ms.append((time.perf_counter() - t0) * 1000.0)
 
-        if gt_mask is not None:
-            metrics = compute_cloak_metrics(pred_mask, gt_mask)
-            vanished_rates.append(metrics["cloak_vanished_rate"])
-            false_rates.append(metrics["false_replacement_rate"])
+        if gt is not None:
+            metrics = compute_cloak_metrics(pred, gt)
+            vanished.append(metrics["cloak_vanished_rate"])
+            false_repl.append(metrics["false_replacement_rate"])
 
-    mean_ms = float(np.mean(frame_times_ms))
-    fps = (1000.0 / mean_ms) if mean_ms > 0.0 else 0.0
+    mean_ms = float(np.mean(times_ms))
     return {
-        "cloak_vanished_rate": float(np.mean(vanished_rates)) if vanished_rates else 0.0,
-        "false_replacement_rate": float(np.mean(false_rates)) if false_rates else 0.0,
+        "cloak_vanished_rate": float(np.mean(vanished)) if vanished else 0.0,
+        "false_replacement_rate": float(np.mean(false_repl)) if false_repl else 0.0,
         "mean_frame_ms": mean_ms,
-        "fps": fps,
+        "fps": (1000.0 / mean_ms) if mean_ms > 0.0 else 0.0,
         "num_frames": len(frames),
-        "num_evaluated_frames": len(vanished_rates),
     }
 
 
-def _load_mask(path: Path) -> np.ndarray:
-    """Load a ground-truth mask from a .npy array or grayscale image."""
-    if path.suffix.lower() == ".npy":
-        return np.load(path)
-    mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-    if mask is None:
-        raise FileNotFoundError(f"Could not read ground-truth mask: {path}")
-    return mask
-
-
-def _load_video_frames(path: Path) -> list[np.ndarray]:
-    """Read all BGR frames from a local video clip."""
-    cap = cv2.VideoCapture(str(path))
+def _read_video_frames(video_path: Path, width: int = FRAME_WIDTH) -> list[np.ndarray]:
+    cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
-        raise FileNotFoundError(f"Could not open video clip: {path}")
+        raise FileNotFoundError(f"Could not open video clip: {video_path}")
     frames: list[np.ndarray] = []
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            frames.append(frame)
+            frames.append(resize_to_width(frame, width))
     finally:
         cap.release()
     return frames
 
 
-def _resolve_path(base_dir: Path, raw_path: str) -> Path:
-    path = Path(raw_path)
-    return path if path.is_absolute() else base_dir / path
+def _sample_ranges_from_mask(frame: np.ndarray, mask: np.ndarray) -> tuple[list | None, str]:
+    hsv_pixels = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[mask > 0]
+    if len(hsv_pixels) == 0:
+        return None, "No pixels inside labeled mask"
+    hue, sat, val = (int(np.median(hsv_pixels[:, i])) for i in range(3))
+    problem = check_cloak_colour(sat, val)
+    if problem:
+        return None, problem
+    return ranges_from_hsv(hue, sat, val), ""
 
 
-def evaluate_manifest(manifest_path: Path, smallest: bool = False) -> list[dict[str, float | int | str]]:
-    """Evaluate all clips listed in a JSON manifest file."""
-    entries = json.loads(manifest_path.read_text(encoding="utf-8"))
-    base_dir = manifest_path.parent
-    results: list[dict[str, float | int | str]] = []
+def label_clip(video_path: Path, width: int = FRAME_WIDTH) -> int:
+    """Open a clip to mark the Cloak polygon corners on 1 frame and save ground truth."""
+    cap = cv2.VideoCapture(str(video_path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if not cap.isOpened() or total < 1:
+        print(f"Could not open {video_path}")
+        return 1
 
-    for idx, entry in enumerate(entries, start=1):
-        name = str(entry.get("name", f"clip_{idx:02d}"))
-        if "video" in entry:
-            frames = _load_video_frames(_resolve_path(base_dir, entry["video"]))
+    points: list[tuple[int, int]] = []
+    state = {"closed": False, "frame": None, "index": -1}
+
+    def on_mouse(event, x, y, _flags, _param):
+        if event == cv2.EVENT_LBUTTONDOWN and not state["closed"]:
+            points.append((x, y))
+
+    def on_trackbar(_value):
+        points.clear()
+        state["closed"] = False
+
+    win = "Label the Cloak"
+    cv2.namedWindow(win)
+    cv2.createTrackbar("frame", win, min(total - 1, EVAL_BG_FRAMES + 10), max(total - 1, 1), on_trackbar)
+    cv2.setMouseCallback(win, on_mouse)
+    print("Click Cloak corners. Keys: f=close shape | z=undo | c=clear | s=save | q=quit")
+
+    while True:
+        idx = cv2.getTrackbarPos("frame", win)
+        if idx != state["index"] or state["frame"] is None:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if ok:
+                state["frame"] = resize_to_width(frame, width)
+                state["index"] = idx
+        if state["frame"] is None:
+            break
+
+        canvas = state["frame"].copy()
+        if state["closed"] and len(points) >= 3:
+            overlay = canvas.copy()
+            cv2.fillPoly(overlay, [np.array(points, np.int32)], (0, 255, 0))
+            canvas = cv2.addWeighted(overlay, 0.4, canvas, 0.6, 0)
+        for pt in points:
+            cv2.circle(canvas, pt, 4, (0, 0, 255), -1)
+        if len(points) > 1:
+            cv2.polylines(canvas, [np.array(points, np.int32)], state["closed"], (0, 255, 255), 2)
+        cv2.imshow(win, canvas)
+
+        key = cv2.waitKey(30) & 0xFF
+        if key == ord("q"):
+            break
+        if key == ord("f") and len(points) >= 3:
+            state["closed"] = True
+        elif key == ord("z") and points:
+            points.pop()
+            state["closed"] = False
+        elif key == ord("c"):
+            points.clear()
+            state["closed"] = False
+        elif key == ord("s") and len(points) >= 3:
+            mask = polygon_to_mask(points, state["frame"].shape[:2])
+            mask_path, json_path = save_ground_truth(video_path, state["index"], mask)
+            print(f"Saved {mask_path.name} and {json_path.name}")
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+    return 0
+
+
+def evaluate_video(
+    video_path: Path,
+    sample_colour: bool = True,
+    smallest: bool = False,
+    width: int = FRAME_WIDTH,
+) -> dict:
+    """Evaluate one video clip whose first 15 frames show the empty Background."""
+    mask_path = video_path.with_name(f"{video_path.stem}_mask.png")
+    json_path = video_path.with_name(f"{video_path.stem}_gt.json")
+    if not mask_path.exists():
+        return {"clip": video_path.name, "error": "no *_mask.png (run --label first)"}
+
+    frames = _read_video_frames(video_path, width=width)
+    if len(frames) <= EVAL_BG_FRAMES:
+        return {"clip": video_path.name, "error": f"needs more than {EVAL_BG_FRAMES} frames"}
+
+    truth = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+    truth = cv2.resize(truth, (frames[0].shape[1], frames[0].shape[0]), interpolation=cv2.INTER_NEAREST)
+
+    index = len(frames) // 2
+    if json_path.exists():
+        index = int(json.loads(json_path.read_text(encoding="utf-8")).get("frame", index))
+    index = min(max(index, EVAL_BG_FRAMES), len(frames) - 1)
+
+    hsv_ranges = None
+    if sample_colour:
+        hsv_ranges, problem = _sample_ranges_from_mask(frames[index], truth)
+        if hsv_ranges is None:
+            return {"clip": video_path.name, "error": f"colour rejected: {problem}"}
+
+    background = average_background(frames[:EVAL_BG_FRAMES])
+    window_frames = frames[EVAL_BG_FRAMES:index + 1]
+    gt_masks: list[np.ndarray | None] = [None] * (len(window_frames) - 1) + [truth]
+    result = evaluate_clip(window_frames, gt_masks, background, hsv_ranges=hsv_ranges, smallest=smallest)
+    return {"clip": video_path.name, "frame": index, **result}
+
+
+def evaluate_folder(folder: Path, sample_colour: bool = True, smallest: bool = False) -> list[dict]:
+    """Evaluate all video clips in `folder`, print a table, and save evaluation_results.csv."""
+    videos = sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTENSIONS)
+    results = [evaluate_video(v, sample_colour=sample_colour, smallest=smallest) for v in videos]
+    good = [r for r in results if "error" not in r]
+
+    print(f"{'clip':28} {'vanished':>9} {'false repl.':>12} {'ms/frame':>9}")
+    for r in results:
+        if "error" in r:
+            print(f"{r['clip']:28} SKIPPED: {r['error']}")
         else:
-            frames = []
-            for f_path in entry["frames"]:
-                img = cv2.imread(str(_resolve_path(base_dir, f_path)))
-                if img is None:
-                    raise FileNotFoundError(f"Could not read frame: {f_path}")
-                frames.append(img)
+            print(f"{r['clip']:28} {r['cloak_vanished_rate']:9.3f} "
+                  f"{r['false_replacement_rate']:12.4f} {r['mean_frame_ms']:9.2f}")
 
-        if "background" in entry:
-            bg_path = _resolve_path(base_dir, entry["background"])
-            background = cv2.imread(str(bg_path))
-            if background is None:
-                raise FileNotFoundError(f"Could not read background: {bg_path}")
-        else:
-            background = frames[0].copy()
+    if good:
+        print("-" * 62)
+        print(f"{'AVERAGE (' + str(len(good)) + ' clips)':28} "
+              f"{np.mean([r['cloak_vanished_rate'] for r in good]):9.3f} "
+              f"{np.mean([r['false_replacement_rate'] for r in good]):12.4f} "
+              f"{np.mean([r['mean_frame_ms'] for r in good]):9.2f}")
 
-        gt_masks: list[np.ndarray | None] = [
-            None if m is None else _load_mask(_resolve_path(base_dir, m))
-            for m in entry["gt_masks"]
-        ]
-        hsv_ranges = entry.get("hsv_ranges")
-        if hsv_ranges is not None:
-            hsv_ranges = [
-                (tuple(low), tuple(high)) for low, high in hsv_ranges  # type: ignore[misc]
-            ]
-
-        clip_result = evaluate_clip(
-            frames=frames,
-            gt_masks=gt_masks,
-            background=background,
-            hsv_ranges=hsv_ranges,
-            smallest=smallest,
-        )
-        results.append({"name": name, **clip_result})
-
-    return results
-
-
-def _parse_frame_index(path: Path) -> int | None:
-    """Extract trailing integer frame index from a filename stem (e.g. gt_010 -> 10)."""
-    match = re.search(r"(\d+)$", path.stem)
-    return int(match.group(1)) if match is not None else None
-
-
-def _stem_suffix(path: Path, prefix: str) -> str:
-    """Return stem with leading prefix stripped, for fallback stem matching."""
-    return path.stem[len(prefix):] if path.stem.startswith(prefix) else path.stem
-
-
-def _align_gt_masks(
-    loaded_frame_paths: list[Path],
-    gt_files: list[Path],
-) -> list[np.ndarray | None]:
-    """Match ground-truth masks to loaded frames by parsed frame index or stem suffix."""
-    gt_by_index: dict[int, Path] = {}
-    gt_by_suffix: dict[str, Path] = {}
-    for gt_path in gt_files:
-        idx = _parse_frame_index(gt_path)
-        if idx is not None:
-            gt_by_index[idx] = gt_path
-        gt_by_suffix[_stem_suffix(gt_path, "gt_")] = gt_path
-
-    aligned: list[np.ndarray | None] = []
-    for frame_path in loaded_frame_paths:
-        idx = _parse_frame_index(frame_path)
-        matched = gt_by_index.get(idx) if idx is not None else None
-        if matched is None:
-            matched = gt_by_suffix.get(_stem_suffix(frame_path, "frame_"))
-        aligned.append(_load_mask(matched) if matched is not None else None)
-    return aligned
-
-
-def evaluate_clips_dir(clips_dir: Path, smallest: bool = False) -> list[dict[str, float | int | str]]:
-    """Evaluate a directory of clip folders containing frames/video, background, and gt masks."""
-    results: list[dict[str, float | int | str]] = []
-    for clip_dir in sorted(p for p in clips_dir.iterdir() if p.is_dir()):
-        gt_files = sorted(clip_dir.glob("gt_*.png")) + sorted(clip_dir.glob("gt_*.npy"))
-        frame_files = sorted(clip_dir.glob("frame_*.png"))
-        if not frame_files or not gt_files:
-            continue
-
-        frames: list[np.ndarray] = []
-        loaded_paths: list[Path] = []
-        for f_path in frame_files:
-            img = cv2.imread(str(f_path))
-            if img is not None:
-                frames.append(img)
-                loaded_paths.append(f_path)
-        if not frames:
-            continue
-
-        bg_path = clip_dir / "background.png"
-        background = cv2.imread(str(bg_path)) if bg_path.exists() else frames[0].copy()
-        gt_masks = _align_gt_masks(loaded_paths, gt_files)
-        clip_result = evaluate_clip(
-            frames=frames,
-            gt_masks=gt_masks,
-            background=background,
-            smallest=smallest,
-        )
-        results.append({"name": clip_dir.name, **clip_result})
+    if results:
+        out_csv = folder / "evaluation_results.csv"
+        fields = ["clip", "frame", "cloak_vanished_rate", "false_replacement_rate", "mean_frame_ms", "fps", "num_frames", "error"]
+        with open(out_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(results)
+        print(f"Saved {out_csv}")
     return results
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for the offline 20-clip evaluation harness."""
-    parser = argparse.ArgumentParser(description="Evaluate Invisibility Cloak clips")
-    parser.add_argument("--manifest", type=Path, default=None, help="Path to JSON clip manifest")
-    parser.add_argument("--clips-dir", type=Path, default=None, help="Directory of clip subfolders")
+    """Parse CLI arguments for labeling and evaluating test clips."""
+    parser = argparse.ArgumentParser(description="Label and evaluate Invisibility Cloak clips")
+    parser.add_argument("--label", type=Path, default=None, help="Mark the Cloak by hand in a clip")
+    parser.add_argument("--evaluate", type=Path, default=None, help="Evaluate all clips in a folder")
     parser.add_argument("--smallest", action="store_true", help="Evaluate Smallest Working Version")
+    parser.add_argument("--default-colour", action="store_true", help="Use default blue instead of labeled colour")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for offline clip evaluation."""
+    """CLI entry point for labeling and evaluating clips."""
     args = parse_args(argv)
-    if args.manifest is None and args.clips_dir is None:
-        print("Provide --manifest <path> or --clips-dir <dir>.")
-        return 1
-
-    results = (
-        evaluate_manifest(args.manifest, smallest=args.smallest)
-        if args.manifest is not None
-        else evaluate_clips_dir(args.clips_dir, smallest=args.smallest)
-    )
-    if not results:
-        print("No clips evaluated.")
-        return 1
-
-    for item in results:
-        print(
-            f"{item['name']}: Cloak Vanished Rate={item['cloak_vanished_rate']:.3f}, "
-            f"False Replacement Rate={item['false_replacement_rate']:.3f}, "
-            f"mean_frame_ms={item['mean_frame_ms']:.2f} ({item['fps']:.1f} FPS)"
-        )
-
-    avg_vanished = float(np.mean([r["cloak_vanished_rate"] for r in results]))
-    avg_false = float(np.mean([r["false_replacement_rate"] for r in results]))
-    avg_ms = float(np.mean([r["mean_frame_ms"] for r in results]))
-    print(
-        f"Overall ({len(results)} clips): Cloak Vanished Rate={avg_vanished:.3f}, "
-        f"False Replacement Rate={avg_false:.3f}, mean_frame_ms={avg_ms:.2f}"
-    )
-    return 0
+    if args.label is not None:
+        return label_clip(args.label)
+    if args.evaluate is not None:
+        if not args.evaluate.is_dir():
+            print(f"Folder not found: {args.evaluate}")
+            return 1
+        evaluate_folder(args.evaluate, sample_colour=not args.default_colour, smallest=args.smallest)
+        return 0
+    print("Use --label <clip.mp4> or --evaluate <clips_folder>.")
+    return 1
 
 
 if __name__ == "__main__":
