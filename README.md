@@ -1,33 +1,25 @@
 # Invisibility Cloak
 
-Real-time HSV background replacement and temporal player-cloning pipeline in Python and OpenCV (Computational Perception Capstone — Project 8).
+Real-time HSV background replacement and temporal player-cloning pipeline in Python and OpenCV.
+
+Hold a brightly coloured cloth in front of the camera to reveal the captured empty-room background, or enable **Clone Mode** to leave fading cut-out copies of the player behind using PP-HumanSeg ONNX segmentation.
 
 ---
 
-## Team & Part Ownership (10 Students)
+## Features
 
-> **Course rule:** Every student owns one part, writes its code, and includes **their name in its file or functions**. One student serves as **Integrator** (while also owning one of the 10 parts) to keep `main` runnable.
-
-| # | Part | Owner | Responsibility |
-|---|---|---|---|
-| 1 | **Background** | _TBD_ | Films the empty room and keeps it up to date |
-| 2 | **Cloak finder** | _TBD_ | HSV colour mask for the cloak |
-| 3 | **Mask cleaner** | _TBD_ | `cv2.morphologyEx` cleanup, edge blur, alpha blend |
-| 4 | **Clone maker** | _TBD_ | Cuts out the player (`person_prob`) and stores copies |
-| 5 | **Screen and modes** | _TBD_ | Modes, keybinds, status bar, visual effects |
-| 6 | **Any colour** | _TBD_ | Pick any cloak colour live with the `t` key |
-| 7 | **Trick recorder** | _TBD_ | Saves a video of the best vanishing trick |
-| 8 | **Fading clones** | _TBD_ | Gradually fades stored clones over time |
-| 9 | **Test lead** | _TBD_ | 20 test clips, ground-truth masks, accuracy & speed results |
-| 10 | **Report and risks** | _TBD_ | 3–5 page report, failure log, limits, risks & consent |
-
-**Integrator:** _TBD_
+- **Empty-room Background Capture:** 2-second countdown (`b`) averaging multiple frames for a clean reference background.
+- **Live Colour Calibration (`t`):** Sample any vivid cloak colour from the center reticle, including red hue wrap-around across `0`/`179`, with automatic rejection of dark or neutral cloths.
+- **Mask Cleanup & Soft Blending:** Morphological opening/closing (`cv2.morphologyEx`), largest-blob filtering, temporal deque smoothing, Gaussian edge blur, and fast `cv2.blendLinear` compositing.
+- **Clone Mode & Fading Clones (`c`, `n`):** Cuts out the player using `human_segmentation_pphumanseg_2023mar.onnx` (`person_prob`) on capture frames only, rendering clones oldest-to-newest with smooth linear fade-out.
+- **Trick Recorder (`r`):** Saves local clips with a burned-in `"Edited video"` disclosure label.
+- **Camera or Video Input:** Works live from a webcam or on any recorded video file (`--video`), plus a minimal `--smallest` baseline mode.
 
 ---
 
-## Environment Setup (Recommended: always use a `venv`)
+## Setup
 
-Requires **Python 3.10+**. Always isolate dependencies inside a virtual environment:
+Requires **Python 3.10+**.
 
 ```powershell
 python -m venv .venv
@@ -36,6 +28,7 @@ pip install -r requirements.txt
 ```
 
 On macOS / Linux:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -44,9 +37,75 @@ pip install -r requirements.txt
 
 ---
 
-## Collaboration & Versioning
+## Usage
 
-- **Branching:** GitHub Flow — branch `part/<part-name>` off `main` and open a Pull Request into `main`. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Versioning & Changelog:** Managed via `VERSION`, `CHANGELOG.md`, and `python scripts/release.py`.
-- **Course Labs Reference:** [docs/LABS_REFERENCE.md](docs/LABS_REFERENCE.md) and the [Computational Perception Labs site](https://ahmedabdalmontalib.github.io/computational-perception-labs/).
-- **Test Videos:** Never commit raw `.mp4`/`.avi`/`.mov` files to Git; share test clips via Google Drive / OneDrive.
+```bash
+# Live webcam
+python run.py
+
+# Recorded video file instead of webcam
+python run.py --video path/to/demo.mp4
+
+# Minimal baseline (raw HSV replacement, no morphology/blur/clones)
+python run.py --smallest
+
+# Extra options
+python run.py --camera 1 --width 640 --no-flip
+```
+
+### Controls
+
+| Key | Action |
+|---|---|
+| `b` | Re-capture empty-room background (2s countdown, averages 10 frames) |
+| `t` | Sample cloak colour from the center reticle |
+| `m` / `k` | Toggle **Cloak Mode** on/off |
+| `c` | Toggle **Clone Mode** on/off |
+| `n` | Capture a manual clone snapshot immediately |
+| `r` | Start / stop recording (writes to `recordings/` with `"Edited video"` label) |
+| `d` | Toggle alpha-mask debug view |
+| `q` | Quit |
+
+---
+
+## Project Structure
+
+```text
+├── run.py                                    # Simple entry point
+├── segment_tools.py                          # ONNX human segmentation (person_prob)
+├── human_segmentation_pphumanseg_2023mar.onnx
+├── src/
+│   ├── main.py                               # Live loop, CLI, FPS tracking, pipeline wiring
+│   ├── background.py                         # Background capture, averaging, running update
+│   ├── cloak_finder.py                       # HSV colour masking (multi-range support)
+│   ├── mask_cleaner.py                       # Morphology, blob filter, smoothing, blur, blend
+│   ├── clone_maker.py                        # Timed/manual clone capture + diff fallback
+│   ├── fading_clones.py                      # Chronological clone rendering & linear fade
+│   ├── any_colour.py                         # Live 't'-key HSV sampling & red wrap-around
+│   ├── screen_modes.py                       # Mode state, keybinds, HUD, warnings
+│   └── trick_recorder.py                     # Local VideoWriter + 'Edited video' watermark
+├── tests/
+│   ├── test_cloak.py                         # Unit tests
+│   └── evaluate.py                           # Ground-truth labeling & 20-clip evaluation harness
+└── docs/
+    ├── INTERFACES.md                         # Module contracts & data shapes
+    └── LABS_REFERENCE.md                     # Course lab-to-module mapping
+```
+
+---
+
+## Testing & Evaluation
+
+Run unit tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Run the ground-truth labeling & clip evaluation harness:
+
+```bash
+python -m tests.evaluate --help
+```
+
+> **Note:** Raw test videos and local recordings (`recordings/`, `*.mp4`, `*.avi`) are gitignored and should not be committed.
